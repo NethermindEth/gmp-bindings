@@ -154,8 +154,7 @@ jobs:
             --host=${{ matrix.arch == 'arm64' && 'aarch64-w64-mingw32' || matrix.variant == 'adx' && 'skylake-w64-mingw32' || 'x86_64-w64-mingw32' }} \
             --disable-static \
             --enable-shared \
-            ${{ matrix.variant == 'adx' && '"CFLAGS=$ADX_CFLAGS"' || '' }} \
-            ${{ matrix.arch == 'arm64' && '--disable-assembly' || '' }}
+            ${{ matrix.variant == 'adx' && '"CFLAGS=$ADX_CFLAGS"' || '' }}
           make -j$(nproc)
           make check
           strip -o .libs/gmp.dll .libs/libgmp-10.dll
