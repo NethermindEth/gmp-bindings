@@ -91,6 +91,7 @@ jobs:
           brew install automake texinfo \
             ${{ matrix.arch == 'arm64' && 'autoconf libtool' || '' }}
 
+      # The applem1 host selects the GMP kernels and thresholds for Apple silicon; aarch64 uses only the generic arm64 ones.
       # Xcode's default linker mislinks GMP's x86_64 assembly: mpn_preinv_mu_div_qr gets a garbage carry and
       # make check hangs in tests/mpn/t-div. -ld_classic selects the previous linker.
       - name: Build
@@ -99,7 +100,7 @@ jobs:
         run: |
           ./.bootstrap
           ./configure \
-            --host=${{ matrix.arch == 'arm64' && 'aarch64-apple-darwin' || matrix.variant == 'adx' && 'skylake-apple-darwin' || 'x86_64-apple-darwin' }} \
+            --host=${{ matrix.arch == 'arm64' && 'applem1-apple-darwin' || matrix.variant == 'adx' && 'skylake-apple-darwin' || 'x86_64-apple-darwin' }} \
             --disable-static \
             ${{ matrix.variant == 'adx' && '"CFLAGS=$ADX_CFLAGS"' || '' }} \
             ${{ matrix.arch == 'x64' && 'LDFLAGS=-Wl,-ld_classic' || '' }}
