@@ -119,6 +119,7 @@ jobs:
   build-windows:
     name: Windows build
     strategy:
+      fail-fast: false
       matrix:
         arch: [arm64, x64]
         variant: [baseline]
@@ -150,6 +151,11 @@ jobs:
         run: |
           export SOURCE_DATE_EPOCH=$(git log -1 --pretty=%ct)
           ./.bootstrap
+          # COFF has no GOT relocations; the symbols are in the same DLL, so use direct addressing.
+          if [ "${{ matrix.arch }}" = arm64 ]; then
+            sed -i 's/^ifdef(\x60PIC\x27,/ifdef(\x60PIC_GOT\x27,/' mpn/arm64/arm64-defs.m4
+            grep -q 'PIC_GOT' mpn/arm64/arm64-defs.m4
+          fi
           ./configure \
             --host=${{ matrix.arch == 'arm64' && 'aarch64-w64-mingw32' || matrix.variant == 'adx' && 'skylake-w64-mingw32' || 'x86_64-w64-mingw32' }} \
             --disable-static \
