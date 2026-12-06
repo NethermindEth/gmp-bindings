@@ -20,7 +20,7 @@ C# bindings for the GNU Multiple Precision (GMP) arithmetic library. See [global
 - Do not build or edit the native binaries under `runtimes/` locally; they are tracked with Git LFS and produced by [build-gmp.yml](./.github/workflows/build-gmp.yml).
 - Link the Linux library with `-Wl,-Bsymbolic` so another libgmp in the process cannot replace its own symbols; [build-gmp.yml](./.github/workflows/build-gmp.yml) relinks it after `make check` and fails if any remain bound at run time.
 - Link the macOS x64 library with `-Wl,-ld_classic`: Xcode's default linker mislinks GMP's x86_64 assembly, and `make check` hangs.
-- On x64, ship two builds of GMP: the baseline build and the ADX build (`gmp-adx`). The ADX build uses the GMP kernels for Skylake (`--host=skylake-*`) with generic x86-64 `CFLAGS`. [Gmp.cs](./src/Nethermind.GmpBindings/Gmp.cs) loads it only if the CPU has BMI1, BMI2, ADX, LZCNT and POPCNT, and loads the baseline build if it fails. The `NETHERMIND_GMP_VARIANT` environment variable (`baseline` or `adx`) overrides the selection.
+- On x64, ship two builds of GMP: the baseline build and the ADX build (`gmp-adx`). The ADX build uses the GMP kernels for Skylake (`--host=skylake-*`) with x86-64-v3 `CFLAGS`. [Gmp.cs](./src/Nethermind.GmpBindings/Gmp.cs) loads it only if the CPU has AVX2, FMA, MOVBE, BMI1, BMI2, ADX, LZCNT and POPCNT, and loads the baseline build if it fails. Set the `NETHERMIND_GMP_VARIANT` environment variable to `baseline` to load the baseline build on any CPU; `adx` does not bypass the CPU check.
 - Prefer the latest versions of GitHub Actions and runners.
 - Update [THIRD-PARTY-NOTICES](./THIRD-PARTY-NOTICES) when introducing a dependency if needed.
 - Keep [AGENTS.md](./AGENTS.md) in sync with the ongoing development.

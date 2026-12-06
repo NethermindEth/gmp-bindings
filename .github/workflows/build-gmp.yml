@@ -15,8 +15,9 @@ permissions:
 env:
   RETENTION: 7
   # The ADX build uses the GMP kernels for Skylake: they need BMI2 and ADX. Without these CFLAGS, configure adds
-  # -march for that CPU to the C code too. Gmp.cs loads this build only if the CPU has these instructions.
-  ADX_CFLAGS: -O2 -pedantic -fomit-frame-pointer -m64 -mtune=skylake -march=x86-64
+  # -march for that CPU to the C code too, which can select AVX-512. x86-64-v3 is the nearest level without it.
+  # Gmp.cs loads this build only if the CPU has these instructions.
+  ADX_CFLAGS: -O2 -pedantic -fomit-frame-pointer -m64 -mtune=skylake -march=x86-64-v3
 
 jobs:
   build-linux:
@@ -107,6 +108,11 @@ jobs:
           make -j$(sysctl -n hw.ncpu)
           make check
           strip -x .libs/libgmp.dylib
+
+      # dyld returns the loaded image for a second dylib with the same install name, so the ADX dylib needs its own.
+      - name: Set install name
+        if: matrix.variant == 'adx'
+        run: install_name_tool -id @rpath/libgmp-adx.dylib .libs/libgmp.dylib
 
       - name: Upload artifact
         uses: actions/upload-artifact@v7

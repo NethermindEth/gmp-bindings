@@ -11,7 +11,7 @@ Not all GMP functions are currently bound, only a subset of integer functions. I
 
 The binaries are built from an unofficial GMP repository mirror, as the official repository is inaccessible from GitHub.
 
-On x64, the package also has a GMP build for CPUs with the BMI2 and ADX instructions (Intel Broadwell, AMD Zen and later). The bindings load it automatically on these CPUs. To override, set the `NETHERMIND_GMP_VARIANT` environment variable to `baseline` or `adx`.
+On x64, the package also has a GMP build for CPUs with the BMI2 and ADX instructions (Intel Broadwell, AMD Zen and later). The bindings load it automatically on these CPUs. To use the baseline build on these CPUs, set the `NETHERMIND_GMP_VARIANT` environment variable to `baseline`.
 
 ## License
 

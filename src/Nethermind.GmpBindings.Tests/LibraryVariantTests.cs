@@ -14,7 +14,7 @@ public class LibraryVariantTests
     [Arguments("auto", false, false)]
     [Arguments("baseline", true, false)]
     [Arguments("BASELINE", true, false)]
-    [Arguments("adx", false, true)]
+    [Arguments("adx", false, false)]
     [Arguments("Adx", true, true)]
     public async Task Should_select_variant(string? variant, bool adxSupported, bool expected) =>
         await Assert.That(Gmp.UseAdx(variant, adxSupported)).IsEqualTo(expected);

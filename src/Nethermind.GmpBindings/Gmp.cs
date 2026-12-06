@@ -58,22 +58,29 @@ public static partial class Gmp
     /// <param name="variant">The <see cref="VariantVariable"/> value: <c>baseline</c>, <c>adx</c>, or empty for auto.</param>
     /// <param name="adxSupported">Whether the CPU supports the ADX library.</param>
     /// <returns><c>true</c> to load the ADX library first.</returns>
+    /// <remarks>
+    /// <c>adx</c> does not bypass the CPU check: on a CPU without these instructions, the ADX library terminates the process.
+    /// </remarks>
     internal static bool UseAdx(string? variant, bool adxSupported) =>
-        !"baseline".Equals(variant, StringComparison.OrdinalIgnoreCase)
-        && ("adx".Equals(variant, StringComparison.OrdinalIgnoreCase) || adxSupported);
+        adxSupported && !"baseline".Equals(variant, StringComparison.OrdinalIgnoreCase);
 
     /// <summary>
     /// Gets whether the CPU has all the instructions that the ADX library uses.
     /// </summary>
     /// <remarks>
     /// The ADX library uses the GMP kernels for Skylake. They use the BMI1, BMI2, ADX, LZCNT and
-    /// POPCNT instructions. .NET has no flag for ADX, so CPUID leaf 7 EBX bit 19 is read.
+    /// POPCNT instructions. Its C code is compiled for x86-64-v3, which adds AVX2, FMA and MOVBE.
+    /// <see cref="Avx2.IsSupported"/> also confirms that the OS enables the AVX state.
+    /// .NET has no flags for MOVBE and ADX, so CPUID leaf 1 ECX bit 22 and leaf 7 EBX bit 19 are read.
     /// </remarks>
     internal static bool IsAdxSupported() =>
-        Bmi1.X64.IsSupported
+        Avx2.IsSupported
+        && Fma.IsSupported
+        && Bmi1.X64.IsSupported
         && Bmi2.X64.IsSupported
         && Lzcnt.X64.IsSupported
         && Popcnt.X64.IsSupported
+        && (X86Base.CpuId(1, 0).Ecx & (1 << 22)) != 0
         && (X86Base.CpuId(7, 0).Ebx & (1 << 19)) != 0;
 
     private static nint OnResolvingUnmanagedDll(Assembly context, string name)
