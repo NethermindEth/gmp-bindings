@@ -14,6 +14,9 @@ permissions:
 
 env:
   RETENTION: 7
+  # The ADX build uses the GMP kernels for Skylake: they need BMI2 and ADX. Without these CFLAGS, configure adds
+  # -march for that CPU to the C code too. Gmp.cs loads this build only if the CPU has these instructions.
+  ADX_CFLAGS: -O2 -pedantic -fomit-frame-pointer -m64 -mtune=skylake -march=x86-64
 
 jobs:
   build-linux:
@@ -21,6 +24,10 @@ jobs:
     strategy:
       matrix:
         arch: [arm64, x64]
+        variant: [baseline]
+        include:
+          - arch: x64
+            variant: adx
     runs-on: ${{ matrix.arch == 'arm64' && 'ubuntu-22.04-arm' || 'ubuntu-22.04' }}
     timeout-minutes: 60
     steps:
@@ -35,8 +42,9 @@ jobs:
         run: |
           ./.bootstrap
           ./configure \
-            --host=${{ matrix.arch == 'arm64' && 'aarch64-unknown-linux-gnu' || 'x86_64-unknown-linux-gnu' }} \
-            --disable-static
+            --host=${{ matrix.arch == 'arm64' && 'aarch64-unknown-linux-gnu' || matrix.variant == 'adx' && 'skylake-pc-linux-gnu' || 'x86_64-unknown-linux-gnu' }} \
+            --disable-static \
+            ${{ matrix.variant == 'adx' && '"CFLAGS=$ADX_CFLAGS"' || '' }}
           make -j$(nproc)
           make check
           rm libgmp.la
@@ -56,7 +64,7 @@ jobs:
       - name: Upload artifact
         uses: actions/upload-artifact@v7
         with:
-          name: linux-${{ matrix.arch }}
+          name: linux-${{ matrix.arch }}${{ matrix.variant == 'adx' && '-adx' || '' }}
           path: .libs/libgmp.so
           retention-days: ${{ env.RETENTION }}
           if-no-files-found: error
@@ -66,6 +74,10 @@ jobs:
     strategy:
       matrix:
         arch: [arm64, x64]
+        variant: [baseline]
+        include:
+          - arch: x64
+            variant: adx
     runs-on: ${{ matrix.arch == 'arm64' && 'macos-latest' || 'macos-26-intel' }}
     timeout-minutes: 60
     steps:
@@ -87,8 +99,9 @@ jobs:
         run: |
           ./.bootstrap
           ./configure \
-            --host=${{ matrix.arch == 'arm64' && 'aarch64-apple-darwin' || 'x86_64-apple-darwin' }} \
+            --host=${{ matrix.arch == 'arm64' && 'aarch64-apple-darwin' || matrix.variant == 'adx' && 'skylake-apple-darwin' || 'x86_64-apple-darwin' }} \
             --disable-static \
+            ${{ matrix.variant == 'adx' && '"CFLAGS=$ADX_CFLAGS"' || '' }} \
             ${{ matrix.arch == 'x64' && 'LDFLAGS=-Wl,-ld_classic' || '' }}
           make -j$(sysctl -n hw.ncpu)
           make check
@@ -97,7 +110,7 @@ jobs:
       - name: Upload artifact
         uses: actions/upload-artifact@v7
         with:
-          name: osx-${{ matrix.arch }}
+          name: osx-${{ matrix.arch }}${{ matrix.variant == 'adx' && '-adx' || '' }}
           path: .libs/libgmp.dylib
           retention-days: ${{ env.RETENTION }}
           if-no-files-found: error
@@ -107,6 +120,10 @@ jobs:
     strategy:
       matrix:
         arch: [arm64, x64]
+        variant: [baseline]
+        include:
+          - arch: x64
+            variant: adx
     runs-on: ${{ matrix.arch == 'arm64' && 'windows-11-arm' || 'windows-latest' }}
     timeout-minutes: 60
     steps:
@@ -133,9 +150,10 @@ jobs:
           export SOURCE_DATE_EPOCH=$(git log -1 --pretty=%ct)
           ./.bootstrap
           ./configure \
-            --host=${{ matrix.arch == 'arm64' && 'aarch64-w64-mingw32' || 'x86_64-w64-mingw32' }} \
+            --host=${{ matrix.arch == 'arm64' && 'aarch64-w64-mingw32' || matrix.variant == 'adx' && 'skylake-w64-mingw32' || 'x86_64-w64-mingw32' }} \
             --disable-static \
             --enable-shared \
+            ${{ matrix.variant == 'adx' && '"CFLAGS=$ADX_CFLAGS"' || '' }} \
             ${{ matrix.arch == 'arm64' && '--disable-assembly' || '' }}
           make -j$(nproc)
           make check
@@ -144,7 +162,7 @@ jobs:
       - name: Upload artifact
         uses: actions/upload-artifact@v7
         with:
-          name: win-${{ matrix.arch }}
+          name: win-${{ matrix.arch }}${{ matrix.variant == 'adx' && '-adx' || '' }}
           path: .libs/gmp.dll
           retention-days: ${{ env.RETENTION }}
           if-no-files-found: error
@@ -168,10 +186,13 @@ jobs:
         run: |
           mv -f linux-arm64/libgmp.so linux-arm64/native/libgmp.so
           mv -f linux-x64/libgmp.so linux-x64/native/libgmp.so
+          mv -f linux-x64-adx/libgmp.so linux-x64/native/libgmp-adx.so
           mv -f osx-arm64/libgmp.dylib osx-arm64/native/libgmp.dylib
           mv -f osx-x64/libgmp.dylib osx-x64/native/libgmp.dylib
+          mv -f osx-x64-adx/libgmp.dylib osx-x64/native/libgmp-adx.dylib
           mv -f win-arm64/gmp.dll win-arm64/native/gmp.dll
           mv -f win-x64/gmp.dll win-x64/native/gmp.dll
+          mv -f win-x64-adx/gmp.dll win-x64/native/gmp-adx.dll
 
       - name: Create a pull request
         env:
