@@ -85,7 +85,7 @@ jobs:
           from pathlib import Path
           source = Path("crates/evm2/src/precompiles/modexp.rs")
           text = source.read_text()
-          for anchor, message in [('gas.spend(params.min_price)?;', 'MODEXP_ENTRY'), ('let output = crate::precompiles::crypto().modexp', 'MODEXP_KERNEL {base_len} {exp_len} {mod_len}')]:
+          for anchor, message in [('gas.spend(params.min_price)?;', 'MODEXP_ENTRY\\nMODEXP_INPUT {input:02x?}'), ('let output = crate::precompiles::crypto().modexp', 'MODEXP_KERNEL {base_len} {exp_len} {mod_len}')]:
               assert text.count(anchor) == 1
               text = text.replace(anchor, 'std::eprintln!("' + message + '");\n    ' + anchor)
           source.write_text(text)
@@ -96,8 +96,14 @@ jobs:
           CARGO_INCREMENTAL: '0'
         run: |
           set -euo pipefail
-          cargo test --locked -p evm2-cli --no-default-features --test replay_parity mainnet_replay_matches_revm -- --exact --nocapture 2>&1 | tee "$RUNNER_TEMP/replay.log"
+          cargo test --locked -p evm2-cli --no-default-features --test replay_parity mainnet_replay_matches_revm -- --exact --nocapture 2>&1 | tee "$RUNNER_TEMP/replay.log" | sed '/^MODEXP_INPUT /d'
           awk '/^MODEXP_ENTRY$/{n++} /^MODEXP_KERNEL /{shapes[$0]++; kernel++} END{print "MODEXP entries:",n+0,"kernels:",kernel+0; for (s in shapes) print s,shapes[s]}' "$RUNNER_TEMP/replay.log" | tee -a "$GITHUB_STEP_SUMMARY"
+          sed -n 's/^MODEXP_INPUT \[\(.*\)\]$/\1/p' "$RUNNER_TEMP/replay.log" | tr -d ', ' > "$RUNNER_TEMP/modexp.hex"
+          test "$(wc -l < "$RUNNER_TEMP/modexp.hex")" = 274
+      - uses: actions/upload-artifact@v7
+        with:
+          name: mainnet-modexp-operands
+          path: ${{ runner.temp }}/modexp.hex
   calls:
     if: github.event_name == 'workflow_dispatch' && inputs.count_calls
     runs-on: ubuntu-latest
@@ -129,7 +135,8 @@ jobs:
               with open(os.environ["GITHUB_STEP_SUMMARY"],"a") as summary: print(text+"\n",file=summary)
               assert blocks == end-start+1
   measure:
-    if: github.event_name == 'workflow_dispatch' && inputs.measure
+    needs: replay
+    if: always() && github.event_name == 'workflow_dispatch' && inputs.measure && (!inputs.replay_calls || needs.replay.result == 'success')
     runs-on: ubuntu-latest
     timeout-minutes: 55
     permissions:
@@ -143,7 +150,7 @@ jobs:
       - uses: actions/checkout@v7
         with:
           repository: NethermindEth/nethermind
-          ref: 6866f84182f6a333b356b2f98c559a46fa46e614
+          ref: a0611d1c82dc09a55e9d1eddf23c91cad17b2bb6
           path: core
       - uses: actions/setup-dotnet@v6
         with:
@@ -159,6 +166,11 @@ jobs:
           cp kernels/linux-x64/libgmp.so gmp/src/Nethermind.GmpBindings/runtimes/linux-x64/native/libgmp.so
           cp kernels/linux-x64-adx/libgmp.so gmp/src/Nethermind.GmpBindings/runtimes/linux-x64/native/libgmp-adx.so
           sha256sum gmp/src/Nethermind.GmpBindings/runtimes/linux-x64/native/*.so
+      - uses: actions/download-artifact@v8
+        if: inputs.replay_calls
+        with:
+          name: mainnet-modexp-operands
+          path: ${{ runner.temp }}/captured
       - name: Build once and alternate the four arms
         working-directory: core
         env:
@@ -170,14 +182,17 @@ jobs:
           cpu=$(awk '/Cpus_allowed_list/ { split($2,a,/[-,]/); print a[1] }' /proc/self/status)
           lscpu
           echo round,kernel,limbs,width,expBytes,nsPerCall > "$RUNNER_TEMP/modexp.csv"
-          for round in 1 2 3 4 5 6; do
+          operands=()
+          rounds=6
+          if [[ -f "$RUNNER_TEMP/captured/modexp.hex" ]]; then operands=("$RUNNER_TEMP/captured/modexp.hex"); rounds=16; fi
+          for ((round=1; round<=rounds; round++)); do
             order=(0 1 3 2)
             for index in 0 1 2 3; do
               arm=${order[$(((index+round)%4))]}
               export NETHERMIND_GMP_VARIANT=baseline
               if (( arm >= 2 )); then export NETHERMIND_GMP_VARIANT=adx; fi
               export NETHERMIND_GMP_LIMB_IO=$((arm%2))
-              taskset -c "$cpu" dotnet "$RUNNER_TEMP/probe/perf-study-modexp.dll" "$round" | tee -a "$RUNNER_TEMP/modexp.csv"
+              taskset -c "$cpu" dotnet "$RUNNER_TEMP/probe/perf-study-modexp.dll" "$round" "${operands[@]}" | tee -a "$RUNNER_TEMP/modexp.csv"
             done
           done
       - uses: actions/upload-artifact@v7
