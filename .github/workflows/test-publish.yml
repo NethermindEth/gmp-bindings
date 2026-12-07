@@ -6,6 +6,10 @@ on:
     branches: [main]
   workflow_dispatch:
     inputs:
+      measure:
+        description: Run the paired MODEXP conversion study
+        type: boolean
+        default: false
       publish:
         description: Publish to NuGet
         default: 'No'
@@ -18,6 +22,7 @@ on:
 jobs:
   test:
     name: Test
+    if: ${{ !inputs.measure }}
     strategy:
       matrix:
         os:
@@ -54,6 +59,68 @@ jobs:
           NETHERMIND_GMP_VARIANT: baseline
         run: dotnet test -c release --no-restore
 
+  measure:
+    if: github.event_name == 'workflow_dispatch' && inputs.measure
+    runs-on: ubuntu-latest
+    timeout-minutes: 55
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          path: gmp
+          lfs: true
+      - uses: actions/checkout@v7
+        with:
+          repository: NethermindEth/nethermind
+          ref: 6866f84182f6a333b356b2f98c559a46fa46e614
+          path: core
+      - uses: actions/setup-dotnet@v6
+        with:
+          global-json-file: core/global.json
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: linux-x64*
+          github-token: ${{ github.token }}
+          run-id: 47646740348
+          path: kernels
+      - name: Install both measured GMP kernels
+        run: |
+          cp kernels/linux-x64/libgmp.so gmp/src/Nethermind.GmpBindings/runtimes/linux-x64/native/libgmp.so
+          cp kernels/linux-x64-adx/libgmp.so gmp/src/Nethermind.GmpBindings/runtimes/linux-x64/native/libgmp-adx.so
+          sha256sum gmp/src/Nethermind.GmpBindings/runtimes/linux-x64/native/*.so
+      - name: Build once and alternate the four arms
+        working-directory: core
+        env:
+          PerfStudyGmpProject: ${{ github.workspace }}/gmp/src/Nethermind.GmpBindings/Nethermind.GmpBindings.csproj
+          DOTNET_TieredCompilation: 0
+        run: |
+          set -euo pipefail
+          dotnet publish scripts/perf-study-modexp.cs -c Release -o "$RUNNER_TEMP/probe"
+          cpu=$(awk '/Cpus_allowed_list/ { split($2,a,/[-,]/); print a[1] }' /proc/self/status)
+          lscpu
+          echo round,kernel,limbs,width,expBytes,nsPerCall > "$RUNNER_TEMP/modexp.csv"
+          for round in 1 2 3 4 5 6; do
+            order=(0 1 3 2)
+            for index in 0 1 2 3; do
+              arm=${order[$(((index+round)%4))]}
+              export NETHERMIND_GMP_VARIANT=baseline
+              if (( arm >= 2 )); then export NETHERMIND_GMP_VARIANT=adx; fi
+              export NETHERMIND_GMP_LIMB_IO=$((arm%2))
+              taskset -c "$cpu" dotnet "$RUNNER_TEMP/probe/perf-study-modexp.dll" "$round" | tee -a "$RUNNER_TEMP/modexp.csv"
+            done
+          done
+      - uses: actions/upload-artifact@v7
+        with:
+          name: modexp-limb-study
+          path: ${{ runner.temp }}/modexp.csv
+      - name: Core MODEXP regression tests
+        working-directory: core
+        env:
+          PerfStudyGmpProject: ${{ github.workspace }}/gmp/src/Nethermind.GmpBindings/Nethermind.GmpBindings.csproj
+          NETHERMIND_GMP_LIMB_IO: 1
+        run: dotnet test --project src/Nethermind/Nethermind.Evm.Test/Nethermind.Evm.Test.csproj -c Release -- --filter FullyQualifiedName~ModExp
   publish:
     name: Publish
     needs: test
