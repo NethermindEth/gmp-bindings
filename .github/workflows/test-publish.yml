@@ -6,6 +6,10 @@ on:
     branches: [main]
   workflow_dispatch:
     inputs:
+      replay_calls:
+        description: Count actual MODEXP invocations in the ten-block evm2 mainnet replay
+        type: boolean
+        default: false
       count_calls:
         description: Count observed precompile frames in public mainnet traces
         type: boolean
@@ -26,7 +30,7 @@ on:
 jobs:
   test:
     name: Test
-    if: ${{ !inputs.measure && !inputs.count_calls }}
+    if: ${{ !inputs.measure && !inputs.count_calls && !inputs.replay_calls }}
     strategy:
       matrix:
         os:
@@ -63,6 +67,37 @@ jobs:
           NETHERMIND_GMP_VARIANT: baseline
         run: dotnet test -c release --no-restore
 
+  replay:
+    if: github.event_name == 'workflow_dispatch' && inputs.replay_calls
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          repository: alloy-rs/evm2
+          ref: 1f79389deb300aa8b3257ade03c7e773ee865fc3
+          persist-credentials: false
+      - name: Record entry and exponentiation without changing gas or inputs
+        shell: python
+        run: |
+          from pathlib import Path
+          source = Path("crates/evm2/src/precompiles/modexp.rs")
+          text = source.read_text()
+          for anchor, message in [('gas.spend(params.min_price)?;', 'MODEXP_ENTRY'), ('let output = crate::precompiles::crypto().modexp', 'MODEXP_KERNEL {base_len} {exp_len} {mod_len}')]:
+              assert text.count(anchor) == 1
+              text = text.replace(anchor, 'std::eprintln!("' + message + '");\n    ' + anchor)
+          source.write_text(text)
+      - name: Replay and compare gas, success and logs for every transaction
+        env:
+          CARGO_PROFILE_TEST_DEBUG: '0'
+          CARGO_PROFILE_DEV_DEBUG: '0'
+          CARGO_INCREMENTAL: '0'
+        run: |
+          set -euo pipefail
+          cargo test --locked -p evm2-cli --no-default-features --test replay_parity mainnet_replay_matches_revm -- --exact --nocapture 2>&1 | tee "$RUNNER_TEMP/replay.log"
+          awk '/^MODEXP_ENTRY$/{n++} /^MODEXP_KERNEL /{shapes[$0]++; kernel++} END{print "MODEXP entries:",n+0,"kernels:",kernel+0; for (s in shapes) print s,shapes[s]}' "$RUNNER_TEMP/replay.log" | tee -a "$GITHUB_STEP_SUMMARY"
   calls:
     if: github.event_name == 'workflow_dispatch' && inputs.count_calls
     runs-on: ubuntu-latest
