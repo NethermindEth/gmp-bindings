@@ -6,6 +6,10 @@ on:
     branches: [main]
   workflow_dispatch:
     inputs:
+      count_calls:
+        description: Count observed precompile frames in public mainnet traces
+        type: boolean
+        default: false
       measure:
         description: Run the paired MODEXP conversion study
         type: boolean
@@ -22,7 +26,7 @@ on:
 jobs:
   test:
     name: Test
-    if: ${{ !inputs.measure }}
+    if: ${{ !inputs.measure && !inputs.count_calls }}
     strategy:
       matrix:
         os:
@@ -59,6 +63,34 @@ jobs:
           NETHERMIND_GMP_VARIANT: baseline
         run: dotnet test -c release --no-restore
 
+  calls:
+    if: github.event_name == 'workflow_dispatch' && inputs.count_calls
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - run: pip install duckdb==1.4.4
+      - name: Count observed traces for the evm2 replay and the Fusaka snapshot successors
+        shell: python
+        run: |
+          import collections, duckdb, os
+          db = duckdb.connect()
+          for start, end in [(25347446,25347455), (25490001,25491000)]:
+              urls = [f"https://data.ethpandaops.io/xatu/mainnet/databases/default/canonical_execution_traces/1000/{n}.parquet" for n in range(start//1000*1000, end+1, 1000)]
+              db.read_parquet(urls).create_view("traces", replace=True)
+              frame_count, blocks, transactions = db.execute("select count(*), count(distinct block_number), count(distinct transaction_hash) from traces where block_number between ? and ?", [start,end]).fetchone()
+              groups = db.execute("select lower(action_to), count(*) from traces where block_number between ? and ? and regexp_full_match(lower(action_to), '0x0{38}[01][0-9a-f]') group by 1 order by 1", [start,end]).fetchall()
+              rows = db.execute("select action_input, result_gas_used, error from traces where block_number between ? and ? and lower(action_to)='0x0000000000000000000000000000000000000005'", [start,end]).fetchall()
+              shapes = collections.Counter()
+              for raw, gas, error in rows:
+                  data = bytes.fromhex((raw or '').removeprefix('0x'))
+                  header = data[:96].ljust(96, b'\x00')
+                  shapes[tuple(int.from_bytes(header[i:i+32], 'big') for i in [0,32,64])] += 1
+              text = f"Blocks {start} through {end}: {blocks} blocks, {transactions} transaction hashes, {frame_count} trace rows, {len(rows)} recorded MODEXP calls. Observed precompile addresses and counts: {groups}. MODEXP input shapes (base, exponent, modulus bytes): {shapes.most_common(30)}."
+              print(text)
+              with open(os.environ["GITHUB_STEP_SUMMARY"],"a") as summary: print(text+"\n",file=summary)
+              assert blocks == end-start+1
   measure:
     if: github.event_name == 'workflow_dispatch' && inputs.measure
     runs-on: ubuntu-latest
