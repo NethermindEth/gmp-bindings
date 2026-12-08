@@ -47,6 +47,13 @@ jobs:
           dotnet test -c release
           dotnet test -c release --no-restore -- --treenode-filter "/*/*/AllocationTests/*"
 
+      # On x64, the step above loads the ADX library if the CPU supports it.
+      - name: Test baseline library
+        working-directory: src/Nethermind.GmpBindings.Tests
+        env:
+          NETHERMIND_GMP_VARIANT: baseline
+        run: dotnet test -c release --no-restore
+
   publish:
     name: Publish
     needs: test
